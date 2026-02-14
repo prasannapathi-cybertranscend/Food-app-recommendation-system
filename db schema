@@ -1,0 +1,393 @@
+# Food App MVP - Database Schema & Technology Stack
+
+## Database Architecture
+
+The application uses a **multi-database architecture** with different databases optimized for specific use cases:
+
+1. **PostgreSQL** - Structured relational data (Restaurants, Users, Orders)
+2. **MongoDB** - Flexible document storage (Menu items, Inventories, User profiles)
+3. **Redis** - In-memory cache (Search results, sessions)
+4. **Apache Solr** - Search engine (Unified index combining PostgreSQL + MongoDB)
+
+---
+
+## PostgreSQL Schema
+
+**Database Name:** `foodapp`
+
+### Table: `restaurants`
+
+Stores restaurant information with structured relational data.
+
+| Column | Type | Constraints | Description |
+|--------|------|-------------|------------|
+| `id` | SERIAL (INT) | PRIMARY KEY, AUTO_INCREMENT | Unique restaurant identifier |
+| `name` | VARCHAR(200) | NOT NULL | Restaurant name |
+| `city` | VARCHAR(100) | NOT NULL | City location |
+| `subcity` | VARCHAR(100) | NOT NULL | Sub-city/area location |
+| `average_cost` | DECIMAL(10,2) | NOT NULL | Average cost per person |
+| `currency` | VARCHAR(3) | DEFAULT 'INR' | Currency code (default: INR) |
+| `cuisines` | JSONB | NOT NULL | Array of cuisine types (stored as JSON) |
+| `rating` | DECIMAL(3,2) | | Restaurant rating (0-5) |
+| `rating_count` | VARCHAR(50) | | Number of ratings (stored as string) |
+| `is_active` | BOOLEAN | DEFAULT true | Active status flag |
+| `latitude` | DECIMAL(10,7) | | Geographic latitude |
+| `longitude` | DECIMAL(10,7) | | Geographic longitude |
+| `created_at` | TIMESTAMP | NOT NULL | Record creation timestamp |
+| `updated_at` | TIMESTAMP | NOT NULL | Record update timestamp |
+
+
+
+**Business Rules:**
+- Rating must be between 0 and 5
+- Name must be 2-200 characters
+- Average cost cannot be negative
+- Coordinates validated: latitude (-90 to 90), longitude (-180 to 180)
+- At least one cuisine required (defaults to "Other" if none)
+
+---
+
+### Table: `users`
+
+Stores user account information and preferences.
+
+| Column | Type | Constraints | Description |
+|--------|------|-------------|------------|
+| `id` | SERIAL (INT) | PRIMARY KEY, AUTO_INCREMENT | Unique user identifier |
+| `name` | VARCHAR(200) | NOT NULL | User's full name |
+| `email` | VARCHAR(255) | NOT NULL, UNIQUE | User's email address |
+| `city` | VARCHAR(100) | NOT NULL | User's city |
+| `subcity` | VARCHAR(100) | NOT NULL | User's sub-city/area |
+| `latitude` | DECIMAL(10,7) | | User's latitude |
+| `longitude` | DECIMAL(10,7) | | User's longitude |
+| `prefers_veg` | BOOLEAN | DEFAULT true | Vegetarian preference |
+| `prefers_non_veg` | BOOLEAN | DEFAULT true | Non-vegetarian preference |
+| `created_at` | TIMESTAMP | NOT NULL | Record creation timestamp |
+| `updated_at` | TIMESTAMP | NOT NULL | Record update timestamp |
+
+
+---
+
+### Table: `orders`
+
+Stores completed order transactions.
+
+| Column | Type | Constraints | Description |
+|--------|------|-------------|------------|
+| `id` | SERIAL (INT) | PRIMARY KEY, AUTO_INCREMENT | Unique order identifier |
+| `user_id` | INT | NOT NULL, FK → users.id | Reference to user |
+| `total` | DECIMAL(10,2) | NOT NULL | Order total amount |
+| `timestamp` | TIMESTAMP | NOT NULL | Order creation timestamp (mapped from `created_at`) |
+| `updated_at` | TIMESTAMP | NOT NULL | Record update timestamp |
+
+
+**Foreign Keys:**
+- `user_id` → `users.id` (ON DELETE RESTRICT)
+
+---
+
+### Table: `order_products`
+
+Stores denormalized order line items for analytics (snapshot of menu items at time of order).
+
+| Column | Type | Constraints | Description |
+|--------|------|-------------|------------|
+| `id` | SERIAL (INT) | PRIMARY KEY, AUTO_INCREMENT | Unique order product identifier |
+| `user_id` | INT | NOT NULL, FK → users.id | Reference to user |
+| `order_id` | INT | NOT NULL, FK → orders.id | Reference to order |
+| `restaurant_id` | INT | NOT NULL, FK → restaurants.id | Reference to restaurant |
+| `restaurant_name` | VARCHAR(200) | NOT NULL | Restaurant name (denormalized) |
+| `restaurant_city` | VARCHAR(100) | NOT NULL | Restaurant city (denormalized) |
+| `restaurant_subcity` | VARCHAR(100) | NOT NULL | Restaurant sub-city/area (denormalized) |
+| `restaurant_latitude` | DECIMAL(10,7) | NOT NULL | Restaurant latitude (denormalized) |
+| `restaurant_longitude` | DECIMAL(10,7) | NOT NULL | Restaurant longitude (denormalized) |
+| `item_name` | VARCHAR(200) | NOT NULL | Menu item name (denormalized) |
+| `category` | VARCHAR(200) | NOT NULL | Item category (denormalized) |
+| `quantity` | INT | NOT NULL | Item quantity at time of order |
+| `price` | DECIMAL(10,2) | NOT NULL | Item price at time of order |
+| `dietary_type` | VARCHAR(50) | NOT NULL | Dietary classification |
+| `cuisine_tags` | TEXT[] | NOT NULL | Array of cuisine tags |
+| `stock_count` | INT | NOT NULL | Stock count at time of order |
+| `available` | BOOLEAN | NOT NULL | Availability at time of order |
+| `calories` | INT | | Nutritional: calories |
+| `protein` | FLOAT | | Nutritional: protein (grams) |
+| `carbs` | FLOAT | | Nutritional: carbs (grams) |
+| `fat` | FLOAT | | Nutritional: fat (grams) |
+| `created_at` | TIMESTAMP | NOT NULL | Record creation timestamp |
+| `updated_at` | TIMESTAMP | NOT NULL | Record update timestamp |
+
+
+
+**Foreign Keys:**
+- `user_id` → `users.id` (ON DELETE RESTRICT)
+- `order_id` → `orders.id` (ON DELETE RESTRICT)
+
+---
+
+Table Schema — user_events
+CREATE TABLE user_events (
+  id BIGSERIAL PRIMARY KEY,
+
+  user_id INT NOT NULL,
+
+  event_type VARCHAR(50) NOT NULL,
+  entity_type VARCHAR(50) NOT NULL,
+  entity_id VARCHAR(100) NOT NULL,
+
+  restaurant_id INT,
+  city VARCHAR(100),
+  subcity VARCHAR(100),
+
+  timestamp TIMESTAMP NOT NULL
+);
+What these 3 columns mean (core idea)
+Column	Meaning
+event_type	What the user did
+entity_type	What kind of thing they interacted with
+entity_id	Which exact thing
+This trio makes the table generic, future-proof, and ML-friendly.
+________________________________________
+Examples
+Example 1 — User views a menu item
+{
+  "user_id": 45,
+  "event_type": "VIEW_ITEM",
+  "entity_type": "MENU_ITEM",
+  "entity_id": "65ab91e8f23c",
+  "restaurant_id": 12,
+  "city": "Chennai",
+  "timestamp": "2026-01-25T19:42:00"
+}
+Example 2 — User searches
+{
+  "user_id": 45,
+  "event_type": "SEARCH",
+  "entity_type": "SEARCH_QUERY",
+  "entity_id": "spicy chicken",
+  "city": "Chennai",
+  "timestamp": "2026-01-25T19:40:12"
+}
+Example 3 — Order placed (strongest signal)
+{
+  "user_id": 45,
+  "event_type": "ORDER_PLACED",
+  "entity_type": "MENU_ITEM",
+  "entity_id": "65ab91e8f23c",
+  "restaurant_id": 12,
+  "city": "Chennai",
+  "timestamp": "2026-01-25T20:05:00"
+}
+
+
+## MongoDB Schema
+
+**Database Name:** `foodapp`
+
+### Collection: `menu_items`
+
+Stores menu items with flexible document structure for dynamic attributes.
+
+**Document Structure:**
+```json
+{
+  "_id": "ObjectId",
+  "restaurant_id": 123,
+  "item_name": "Chicken Biryani",
+  "category": "Main Course",
+  "price": 250.00,
+  "dietary_type": "Non-Veg",
+  "cuisine_tags": ["Indian", "Biryani"],
+  "calories": 650,
+  "protein": 35.5,
+  "carbs": 80.2,
+  "fat": 25.3,
+  "created_at": ISODate("2026-01-24T10:00:00Z"),
+  "updated_at": ISODate("2026-01-24T10:00:00Z")
+}
+```
+
+**Fields:**
+- `_id` (ObjectId) - Unique document identifier
+- `restaurant_id` (Int32) - Reference to restaurant
+- `item_name` (String) - Menu item name
+- `category` (String) - Item category
+- `price` (Decimal128) - Item price
+- `dietary_type` (String) - "Veg", "Non-Veg", "Vegan", or "Unknown"
+- `cuisine_tags` (Array<String>) - List of cuisine tags
+- `calories` (Int32) - Nutritional: calories
+- `protein` (Double) - Nutritional: protein (grams)
+- `carbs` (Double) - Nutritional: carbohydrates (grams)
+- `fat` (Double) - Nutritional: fat (grams)
+- `created_at` (DateTime) - Document creation timestamp
+- `updated_at` (DateTime) - Document update timestamp
+
+
+---
+
+### Collection: `inventories`
+
+Stores inventory records with location-based stock information.
+
+**Document Structure:**
+```json
+{
+  "_id": "ObjectId",
+  "item_id": "menu_item_object_id",
+  "restaurant_id": 123,
+  "category": "Main Course",
+  "city": "Chennai",
+  "sub_city": "T Nagar",
+  "latitude": 13.0418,
+  "longitude": 80.2341,
+  "stock_count": 25,
+  "available": true,
+  "created_at": ISODate("2026-01-24T10:00:00Z"),
+  "updated_at": ISODate("2026-01-24T10:00:00Z")
+}
+```
+
+**Fields:**
+- `_id` (ObjectId) - Unique document identifier
+- `item_id` (String) - Reference to menu item document ID
+- `restaurant_id` (Int32) - Reference to restaurant
+- `category` (String) - Item category
+- `city` (String) - Location city
+- `sub_city` (String) - Location sub-city
+- `latitude` (Decimal128, Optional) - Geographic latitude
+- `longitude` (Decimal128, Optional) - Geographic longitude
+- `stock_count` (Int32) - Current stock quantity
+- `available` (Boolean) - Availability status
+- `created_at` (DateTime) - Document creation timestamp
+- `updated_at` (DateTime) - Document update timestamp
+
+---
+-----------------------------------------------------------------------------------------------------------------------
+Orders (with Time-Derived Signals)
+Add these fields to Orders
+ Table schema – Orders
+  meal_slot VARCHAR(20),
+  hour_of_day INT,
+  day_of_week INT
+________________________________________
+Examples
+{
+  "id": 9001,
+  "user_id": 45,
+  "restaurant_id": 12,
+  "total_amount": 320,
+  "created_at": "2026-01-25T20:05:00",
+
+  "meal_slot": "dinner",
+  "hour_of_day": 20,
+  "day_of_week": 6
+}
+________________________________________
+Helps which recommendation
+Helps	How
+Time-aware CF	Users behave differently by time
+Contextual recs	“Dinner items”, “Late night snacks”
+Popularity by slot	Dinner ≠ Lunch popularity
+Personalization	User’s preferred order times
+
+------------------------------------------------------------------------------------------------------
+User Taste Profile (Derived)
+Collection schema (MongoDB)
+{
+  "user_id": 45,
+
+  "top_cuisines": [
+    { "cuisine": "India", "score": 0.82 },
+    { "cuisine": "Chinese", "score": 0.64 }
+  ],
+
+  "avg_price_range": {
+    "min": 150,
+    "max": 300
+  },
+
+  "spice_preference": "medium",
+
+  "preferred_order_times": ["dinner", "late_night"],
+
+  "last_updated": "ISODate"
+}
+
+Helps which recommendation
+Helps	How
+Content-based	Match cuisine, price, spice
+Hybrid recs	Combine with CF output
+Cold-start users	Use taste even with few orders
+Ranking	Boost matching items
+
+
+
+## Apache Solr Schema
+
+**Core Name:** `fooditems`
+
+Denormalized search index combining data from PostgreSQL (restaurants) and MongoDB (menu items).
+
+### Solr Document Fields
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `id` | string (required, unique) | Composite ID: `{restaurant_id}_{menu_item_id}` |
+| `restaurant_id` | pint | Restaurant ID from PostgreSQL |
+| `restaurant_name` | text_general | Restaurant name (full-text searchable) |
+| `city` | string | City location |
+| `subcity` | text_general | Sub-city location (full-text searchable) |
+| `restaurant_rating` | pfloat | Restaurant rating (0-5) |
+| `restaurant_rating_count` | string | Rating count |
+| `average_cost` | pfloat | Average cost per person |
+| `item_name` | text_general | Menu item name (full-text searchable) |
+| `category` | string | Item category |
+| `price` | pfloat | Item price |
+| `dietary_type` | string | "Veg", "Non-Veg", "Vegan", "Unknown" |
+| `cuisine_tags` | string (multiValued) | Array of cuisine tags |
+| `stock_count` | pint | Current stock quantity |
+| `available` | boolean | Availability status |
+| `latitude` | pdouble | Geographic latitude |
+| `longitude` | pdouble | Geographic longitude |
+| `location` | location | Geospatial field for distance queries |
+
+
+---
+
+## Redis Cache Structure
+
+**Usage:** In-memory caching for search results, trending queries, filter aggregations, and sessions.
+
+**Key Patterns:**
+- Search results: `search:{query_hash}:{filters_hash}`
+- Filter facets: `facets:{category}`
+- User sessions: `session:{user_id}`
+
+---
+
+
+## Entity Relationships
+
+```
+Restaurant (PostgreSQL)
+    ↓ (1:N via restaurant_id)
+MenuItem (MongoDB)
+
+User (PostgreSQL)
+    ↓ (1:N)
+Order (PostgreSQL)
+    ↓ (1:N)
+OrderProduct (PostgreSQL) - Denormalized snapshot
+
+MenuItem (MongoDB)
+    ↓ (1:1 via item_id)
+Inventory (MongoDB)
+
+User (PostgreSQL)
+    ↓ (1:1)
+UserProfile (MongoDB)
+```
+
+**Note:** MenuItems are stored in MongoDB, not PostgreSQL, so there are no direct foreign key relationships between Restaurant and MenuItem in PostgreSQL. The relationship is maintained via `restaurant_id` field in MongoDB documents.
+
+---
+

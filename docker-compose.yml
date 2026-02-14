@@ -1,0 +1,39 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:15
+    container_name: food_postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: foodapp
+    ports:
+      - "5433:5432"
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+
+  mongo:
+    image: mongo:6.0
+    container_name: food_mongo
+    ports:
+      - "27017:27017"
+    volumes:
+      - ./data/mongo:/data/db
+
+  redis:
+    image: redis:7.0
+    container_name: food_redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - ./data/redis:/data
+
+  solr:
+    image: solr:9.0
+    container_name: food_solr
+    ports:
+      - "8983:8983"
+    command: solr-precreate fooditems
+    volumes:
+      - ./data/solr:/var/solr
